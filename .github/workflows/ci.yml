@@ -1,8 +1,11 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   web:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: apps/web
@@ -25,7 +28,7 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd 'pg_isready -U obsidian'
+          --health-cmd=pg_isready
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
