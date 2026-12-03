@@ -1,0 +1,7 @@
+# Identity and watchlists
+
+The backend accepts bearer access tokens for /v1/me/watchlist. The deployment operator must configure AUTH_USERINFO_URL to a trusted HTTPS token-validation/userinfo service that enforces the intended issuer and audience and returns a stable UUID subject. AUTH_PROVIDER_KEY is optional and server-only. Never put secrets in frontend bundles. A provider must be verified with valid, expired, wrong-audience, revoked and anonymous tokens before deployment. This generic adapter has not been validated against a hosted identity service. Userinfo is checked on each private request; no local token cache.
+
+Private watchlists are owner-scoped in every SQL statement and have a transaction-local identity RLS policy, with forced RLS. The application role must not have BYPASSRLS or superuser privileges. A trusted API role can set the session identity; direct untrusted database access is prohibited. Database owners and superusers are not a security boundary. Production role provisioning remains a release gate. The limit is 100 addresses per user, enforced transactionally. No seeds, keys or xpubs collected. Addresses can reveal financial activity; do not log them. Labels are plain text. Account deletion and privacy lifecycle are not implemented yet.
+
+Run python -m storage to add the new table. UI sign-in and watchlist integration remain pending. Public market, scanner and intelligence routes are unchanged and require edge rate limiting before public deployment.

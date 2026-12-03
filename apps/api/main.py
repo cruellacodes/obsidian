@@ -7,7 +7,10 @@ import psycopg
 import storage
 import market
 from hardening import install_security
-from fastapi import Query
+from fastapi import Query, Depends
+from uuid import UUID
+from identity import current_user
+import watchlists
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -16,8 +19,8 @@ from bitcoin import decode_address
 from intelligence import research_feed
 from events import assess
 
-app = FastAPI(title="Obsidian Intelligence", version="0.5.0")
-app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST"], allow_headers=["Content-Type"])
+app = FastAPI(title="Obsidian Intelligence", version="0.6.0")
+app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST","DELETE"], allow_headers=["Content-Type","Authorization"])
 install_security(app)
 ESPLORA = "https://blockstream.info/api"
 
@@ -97,3 +100,34 @@ async def market_reaction(event_at: datetime,hours: int=Query(24,ge=1,le=168)):
     if not storage.configured(): raise HTTPException(503,"Market storage not configured")
     try: return await asyncio.to_thread(market.event_returns,event_at,hours)
     except psycopg.Error: raise HTTPException(503,"Market storage unavailable")
+
+class WatchlistRequest(ScanRequest):
+    label: str = Field(default="",max_length=100)
+
+def validated_address(address):
+    try: return decode_address(address.strip())[0]
+    except ValueError: raise HTTPException(422,"Enter a valid public Bitcoin mainnet address.")
+
+@app.get("/v1/me/watchlist")
+async def get_watchlist(user_id: UUID=Depends(current_user)):
+    if not storage.configured(): raise HTTPException(503,"Watchlist storage not configured")
+    try: return {"items":await asyncio.to_thread(watchlists.list_wallets,user_id)}
+    except psycopg.Error: raise HTTPException(503,"Watchlist storage unavailable")
+
+@app.post("/v1/me/watchlist")
+async def add_watchlist(body: WatchlistRequest,user_id: UUID=Depends(current_user)):
+    if not storage.configured(): raise HTTPException(503,"Watchlist storage not configured")
+    address=validated_address(body.address)
+    try: return await asyncio.to_thread(watchlists.save_wallet,user_id,address,body.label.strip())
+    except watchlists.QuotaExceeded: raise HTTPException(409,"Watchlist limit reached")
+    except psycopg.Error: raise HTTPException(503,"Watchlist storage unavailable")
+
+@app.delete("/v1/me/watchlist/{address}")
+async def remove_watchlist(address: str,user_id: UUID=Depends(current_user)):
+    if not storage.configured(): raise HTTPException(503,"Watchlist storage not configured")
+    address=validated_address(address)
+    try:
+        if not await asyncio.to_thread(watchlists.delete_wallet,user_id,address):
+            raise HTTPException(404,"Wallet not found")
+        return {"deleted":True}
+    except psycopg.Error: raise HTTPException(503,"Watchlist storage unavailable")

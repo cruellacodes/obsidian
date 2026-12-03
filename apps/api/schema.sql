@@ -35,3 +35,17 @@ CREATE TABLE IF NOT EXISTS obsidian_private.candles (
     CHECK (low <= opening AND opening <= high AND low <= closing AND closing <= high)
 );
 ALTER TABLE obsidian_private.candles ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS obsidian_private.watchlist (
+    user_id uuid NOT NULL,
+    address text NOT NULL CHECK (length(address) BETWEEN 14 AND 90),
+    label text NOT NULL DEFAULT '' CHECK (length(label)<=100),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (user_id,address)
+);
+ALTER TABLE obsidian_private.watchlist ENABLE ROW LEVEL SECURITY;
+ALTER TABLE obsidian_private.watchlist FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS watchlist_owner ON obsidian_private.watchlist;
+CREATE POLICY watchlist_owner ON obsidian_private.watchlist
+    USING (user_id = nullif(current_setting('obsidian.user_id',true),'')::uuid)
+    WITH CHECK (user_id = nullif(current_setting('obsidian.user_id',true),'')::uuid);
