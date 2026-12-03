@@ -15,6 +15,22 @@ jobs:
       - run: npm run build
   api:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: obsidian
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: obsidian_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd 'pg_isready -U obsidian'
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      OBSIDIAN_TEST_DATABASE_URL: postgresql://obsidian:ci-only@localhost:5432/obsidian_test
     defaults:
       run:
         working-directory: apps/api

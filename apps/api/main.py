@@ -12,8 +12,9 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from bitcoin import decode_address
 from intelligence import research_feed
+from events import assess
 
-app = FastAPI(title="Obsidian Intelligence", version="0.3.0")
+app = FastAPI(title="Obsidian Intelligence", version="0.4.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST"], allow_headers=["Content-Type"])
 ESPLORA = "https://blockstream.info/api"
 
@@ -63,7 +64,7 @@ async def intelligence(limit: int=Query(50,ge=1,le=100), offset: int=Query(0,ge=
         except psycopg.Error: raise HTTPException(503,"Intelligence storage unavailable.")
     try:
         feed=await research_feed()
-        return {**feed,"items":feed["items"][offset:offset+limit],"storage":"memory","total":len(feed["items"])}
+        return {**feed,"items":[{**item,"assessment":assess(item)} for item in feed["items"][offset:offset+limit]],"storage":"memory","total":len(feed["items"])}
     except (httpx.HTTPError,ET.ParseError):
         raise HTTPException(503,"Research source unavailable.")
 
