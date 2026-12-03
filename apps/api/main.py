@@ -2,6 +2,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import httpx
+import asyncio
+import psycopg
+import storage
+from fastapi import Query
 import os
 import re
 import xml.etree.ElementTree as ET
@@ -9,7 +13,7 @@ from datetime import datetime, timezone
 from bitcoin import decode_address
 from intelligence import research_feed
 
-app = FastAPI(title="Obsidian Intelligence", version="0.2.0")
+app = FastAPI(title="Obsidian Intelligence", version="0.3.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST"], allow_headers=["Content-Type"])
 ESPLORA = "https://blockstream.info/api"
 
@@ -53,10 +57,23 @@ async def scan(body: ScanRequest):
         raise HTTPException(503,"Blockchain data provider unavailable or returned unexpected data.")
 
 @app.get("/v1/intelligence")
-async def intelligence():
-    try: return await research_feed()
+async def intelligence(limit: int=Query(50,ge=1,le=100), offset: int=Query(0,ge=0,le=10000)):
+    if storage.configured():
+        try: return await asyncio.to_thread(storage.read_feed,limit,offset)
+        except psycopg.Error: raise HTTPException(503,"Intelligence storage unavailable.")
+    try:
+        feed=await research_feed()
+        return {**feed,"items":feed["items"][offset:offset+limit],"storage":"memory","total":len(feed["items"])}
     except (httpx.HTTPError,ET.ParseError):
         raise HTTPException(503,"Research source unavailable.")
+
+@app.get("/ready")
+async def ready():
+    if not storage.configured(): return {"status":"development","storage":"memory"}
+    try:
+        await asyncio.to_thread(storage.read_feed,1,0)
+        return {"status":"ready","storage":"postgresql"}
+    except psycopg.Error: raise HTTPException(503,"Intelligence storage unavailable.")
 
 @app.get("/v1/protocols")
 async def protocols():
