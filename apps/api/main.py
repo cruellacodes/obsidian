@@ -4,9 +4,12 @@ from pydantic import BaseModel, Field
 import httpx
 import os
 import re
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from bitcoin import decode_address
+from intelligence import research_feed
 
-app = FastAPI(title="Obsidian Intelligence", version="0.1.0")
+app = FastAPI(title="Obsidian Intelligence", version="0.2.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST"], allow_headers=["Content-Type"])
 ESPLORA = "https://blockstream.info/api"
 
@@ -28,21 +31,34 @@ def health():
 
 @app.post("/v1/scan")
 async def scan(body: ScanRequest):
-    address = body.address.strip()
-    if not re.fullmatch(r"(?:[13][1-9A-HJ-NP-Za-km-z]{25,34}|bc1[ac-hj-np-z02-9]{11,87})", address):
-        raise HTTPException(422,"Enter a public Bitcoin mainnet address only.")
+    try:
+        address,script=decode_address(body.address.strip())
+    except ValueError:
+        raise HTTPException(422,"Enter a valid public Bitcoin mainnet address.")
     try:
         async with httpx.AsyncClient(timeout=12) as client:
-            response = await client.get(f"{ESPLORA}/address/{address}")
-            if response.status_code == 400 or response.status_code == 404:
-                raise HTTPException(422,"Address rejected by Bitcoin data provider.")
+            response=await client.get(f"{ESPLORA}/address/{address}")
             response.raise_for_status()
-            info = response.json()
-            txs = await client.get(f"{ESPLORA}/address/{address}/txs")
-            txs.raise_for_status()
-            outputs = [o["scriptpubkey"] for tx in txs.json() for o in tx.get("vout",[]) if o.get("scriptpubkey_address")==address]
-            stats = info["chain_stats"]
-            kind, exposure = classify(outputs[0] if outputs else "",stats["spent_txo_count"])
-            return {"address":address,"address_type":kind,"exposure":exposure,"confirmed_spent_outputs":stats["spent_txo_count"],"confirmed_balance_sats":stats["funded_txo_sum"]-stats["spent_txo_sum"],"source":"Blockstream Esplora","observed_at":datetime.now(timezone.utc).isoformat(),"limitation":"Address-level heuristic only. Not a complete key-history audit or proof of quantum safety."}
-    except (httpx.HTTPError, KeyError, ValueError, TypeError):
+            info=response.json()
+        stats=info["chain_stats"]
+        mempool=info["mempool_stats"]
+        spent=stats["spent_txo_count"]
+        pending=mempool["spent_txo_count"]
+        balance=stats["funded_txo_sum"]-stats["spent_txo_sum"]
+        kind,exposure=classify(script,spent)
+        if pending and not spent and kind in ("P2WPKH","P2PKH"):
+            exposure="Unconfirmed spend detected; public key likely revealed"
+        return {"address":address,"address_type":kind,"exposure":exposure,"confirmed_spent_outputs":spent,"unconfirmed_spent_outputs":pending,"confirmed_balance_sats":balance,"source":"Blockstream Esplora","observed_at":datetime.now(timezone.utc).isoformat(),"methodology_version":"0.2","limitation":"Address-level evidence only. No cross-address key history, script execution audit or proof of quantum safety. Public address is sent to Blockstream."}
+    except (httpx.HTTPError,KeyError,ValueError,TypeError):
         raise HTTPException(503,"Blockchain data provider unavailable or returned unexpected data.")
+
+@app.get("/v1/intelligence")
+async def intelligence():
+    try: return await research_feed()
+    except (httpx.HTTPError,ET.ParseError):
+        raise HTTPException(503,"Research source unavailable.")
+
+@app.get("/v1/protocols")
+async def protocols():
+    # Explicit reference catalog, not a live consensus status oracle.
+    return {"items":[{"network":"Bitcoin","proposal":"BIP-360","source":"https://bips.dev/360/","scope":"Pay-to-Merkle-Root"},{"network":"Bitcoin","proposal":"BIP-361","source":"https://bips.dev/361/","scope":"Post-quantum migration and legacy signature sunset"}],"status":"reference_only","limitation":"Proposal inclusion does not imply activation."}
