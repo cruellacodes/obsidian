@@ -5,6 +5,8 @@ import httpx
 import asyncio
 import psycopg
 import storage
+import market
+from hardening import install_security
 from fastapi import Query
 import os
 import re
@@ -14,8 +16,9 @@ from bitcoin import decode_address
 from intelligence import research_feed
 from events import assess
 
-app = FastAPI(title="Obsidian Intelligence", version="0.4.0")
+app = FastAPI(title="Obsidian Intelligence", version="0.5.0")
 app.add_middleware(CORSMiddleware, allow_origins=os.getenv("ALLOWED_ORIGINS","http://localhost:3000").split(","), allow_methods=["GET","POST"], allow_headers=["Content-Type"])
+install_security(app)
 ESPLORA = "https://blockstream.info/api"
 
 class ScanRequest(BaseModel):
@@ -80,3 +83,17 @@ async def ready():
 async def protocols():
     # Explicit reference catalog, not a live consensus status oracle.
     return {"items":[{"network":"Bitcoin","proposal":"BIP-360","source":"https://bips.dev/360/","scope":"Pay-to-Merkle-Root"},{"network":"Bitcoin","proposal":"BIP-361","source":"https://bips.dev/361/","scope":"Post-quantum migration and legacy signature sunset"}],"status":"reference_only","limitation":"Proposal inclusion does not imply activation."}
+
+@app.get("/v1/markets/{product}")
+async def market_history(product: str,limit: int=Query(168,ge=1,le=720)):
+    if product not in market.PRODUCTS: raise HTTPException(404,"Unknown product")
+    if not storage.configured(): raise HTTPException(503,"Market storage not configured")
+    try: return await asyncio.to_thread(market.history,product,limit)
+    except psycopg.Error: raise HTTPException(503,"Market storage unavailable")
+
+@app.get("/v1/market-reaction")
+async def market_reaction(event_at: datetime,hours: int=Query(24,ge=1,le=168)):
+    if event_at.tzinfo is None: raise HTTPException(422,"Timezone required")
+    if not storage.configured(): raise HTTPException(503,"Market storage not configured")
+    try: return await asyncio.to_thread(market.event_returns,event_at,hours)
+    except psycopg.Error: raise HTTPException(503,"Market storage unavailable")

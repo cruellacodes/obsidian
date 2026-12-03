@@ -4,6 +4,7 @@ import argparse
 import logging
 from sources import SOURCES, fetch_source
 import storage
+import market
 
 logging.basicConfig(level=logging.INFO,format="%(asctime)s %(levelname)s %(message)s")
 log=logging.getLogger("obsidian.worker")
@@ -20,8 +21,18 @@ async def ingest_source(source):
         except Exception as db_error: log.error("Could not record failure: %s",type(db_error).__name__)
         return False
 
+async def ingest_market(product):
+    try:
+        rows=await market.fetch_candles(product)
+        await asyncio.to_thread(market.save_candles,rows)
+        log.info("Stored %d candles for %s",len(rows),product)
+        return True
+    except Exception as exc:
+        log.error("Market ingestion failed for %s: %s",product,type(exc).__name__)
+        return False
+
 async def ingest():
-    results=await asyncio.gather(*(ingest_source(source) for source in SOURCES))
+    results=await asyncio.gather(*(ingest_source(source) for source in SOURCES),*(ingest_market(p) for p in market.PRODUCTS))
     return all(results)
 
 async def run(once,interval):

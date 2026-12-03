@@ -22,3 +22,16 @@ CREATE TABLE IF NOT EXISTS obsidian_private.ingestion_runs (
 CREATE INDEX IF NOT EXISTS ingestion_runs_source_idx ON obsidian_private.ingestion_runs (source, finished_at DESC);
 ALTER TABLE obsidian_private.research ENABLE ROW LEVEL SECURITY;
 ALTER TABLE obsidian_private.ingestion_runs ENABLE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS obsidian_private.candles (
+    product text NOT NULL CHECK (product IN ('BTC-USD','ETH-USD','SOL-USD')),
+    started_at timestamptz NOT NULL,
+    opening double precision NOT NULL CHECK (opening > 0),
+    high double precision NOT NULL,
+    low double precision NOT NULL CHECK (low > 0),
+    closing double precision NOT NULL CHECK (closing > 0),
+    volume double precision NOT NULL CHECK (volume >= 0),
+    PRIMARY KEY (product,started_at),
+    CHECK (low <= opening AND opening <= high AND low <= closing AND closing <= high)
+);
+ALTER TABLE obsidian_private.candles ENABLE ROW LEVEL SECURITY;
